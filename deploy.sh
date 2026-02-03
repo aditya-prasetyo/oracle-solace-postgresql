@@ -34,6 +34,7 @@ STACK=""
 PROFILE="minimal"
 ACTION=""
 ENV_FILE="${SCRIPT_DIR}/.env"
+INCLUDE_ORACLE=false
 
 # ============================================================================
 # Usage
@@ -65,6 +66,7 @@ ${CYAN}Commands:${NC}
 ${CYAN}Options:${NC}
     -p, --profile   Resource profile: minimal, standard, production
                     (default: minimal)
+    --with-oracle   Include Oracle Docker in estimate/deployment
     -f, --follow    Follow logs
     -h, --help      Show this help
 
@@ -77,11 +79,14 @@ ${CYAN}Examples:${NC}
     # Start PyFlink with minimal resources (recommended for your 16GB)
     $(basename "$0") flink up -p minimal
 
+    # Start with Oracle Docker included
+    $(basename "$0") flink up -p minimal --with-oracle
+
     # Start PySpark standard profile
     $(basename "$0") spark up -p standard
 
-    # Check resource estimate
-    $(basename "$0") flink estimate -p minimal
+    # Check resource estimate (with Oracle)
+    $(basename "$0") flink estimate -p minimal --with-oracle
 
     # View logs
     $(basename "$0") flink logs -f
@@ -97,15 +102,26 @@ EOF
 # Resource Estimation
 # ============================================================================
 estimate_resources() {
-    log_header "Resource Estimation for $STACK ($PROFILE profile)"
+    local oracle_label=""
+    if [ "$INCLUDE_ORACLE" = true ]; then
+        oracle_label=" + Oracle Docker"
+    fi
+
+    log_header "Resource Estimation for $STACK ($PROFILE profile)$oracle_label"
 
     case "$PROFILE" in
         minimal)
             echo -e "${CYAN}Profile: MINIMAL${NC}"
+            if [ "$INCLUDE_ORACLE" = true ]; then
+                echo -e "${YELLOW}(with Oracle Docker)${NC}"
+            fi
             echo ""
             echo "┌─────────────────────┬──────────┬──────────┐"
             echo "│ Component           │ RAM      │ CPU      │"
             echo "├─────────────────────┼──────────┼──────────┤"
+            if [ "$INCLUDE_ORACLE" = true ]; then
+                echo "│ Oracle XE           │ 2.0 GB   │ 1 core   │"
+            fi
             echo "│ Solace              │ 2.0 GB   │ 1 core   │"
             echo "│ PostgreSQL          │ 1.0 GB   │ 1 core   │"
             echo "│ Debezium            │ 1.0 GB   │ 1 core   │"
@@ -118,23 +134,42 @@ estimate_resources() {
                 echo "│ Solace Bridge       │ 0.25 GB  │ 0.25 core│"
             fi
             echo "├─────────────────────┼──────────┼──────────┤"
-            if [ "$STACK" = "pyflink" ]; then
-                echo -e "│ ${BOLD}TOTAL${NC}               │ ${GREEN}~7 GB${NC}   │ ${GREEN}6 cores${NC}  │"
+            if [ "$INCLUDE_ORACLE" = true ]; then
+                if [ "$STACK" = "pyflink" ]; then
+                    echo -e "│ ${BOLD}TOTAL${NC}               │ ${YELLOW}~9 GB${NC}   │ ${YELLOW}7 cores${NC}  │"
+                else
+                    echo -e "│ ${BOLD}TOTAL${NC}               │ ${YELLOW}~9.25 GB${NC}│ ${YELLOW}7.25 cores${NC}│"
+                fi
             else
-                echo -e "│ ${BOLD}TOTAL${NC}               │ ${GREEN}~7.25 GB${NC}│ ${GREEN}6.25 cores${NC}│"
+                if [ "$STACK" = "pyflink" ]; then
+                    echo -e "│ ${BOLD}TOTAL${NC}               │ ${GREEN}~7 GB${NC}   │ ${GREEN}6 cores${NC}  │"
+                else
+                    echo -e "│ ${BOLD}TOTAL${NC}               │ ${GREEN}~7.25 GB${NC}│ ${GREEN}6.25 cores${NC}│"
+                fi
             fi
             echo "└─────────────────────┴──────────┴──────────┘"
             echo ""
-            echo -e "${GREEN}✓ Fits in 16GB RAM with ~9GB headroom${NC}"
-            echo -e "${GREEN}✓ Storage: ~10GB estimated usage${NC}"
+            if [ "$INCLUDE_ORACLE" = true ]; then
+                echo -e "${YELLOW}⚠ With Oracle: Fits in 16GB RAM with ~7GB headroom${NC}"
+                echo -e "${YELLOW}✓ Storage: ~20GB estimated (Oracle images ~8GB)${NC}"
+            else
+                echo -e "${GREEN}✓ Fits in 16GB RAM with ~9GB headroom${NC}"
+                echo -e "${GREEN}✓ Storage: ~10GB estimated usage${NC}"
+            fi
             ;;
 
         standard)
             echo -e "${CYAN}Profile: STANDARD${NC}"
+            if [ "$INCLUDE_ORACLE" = true ]; then
+                echo -e "${YELLOW}(with Oracle Docker)${NC}"
+            fi
             echo ""
             echo "┌─────────────────────┬──────────┬──────────┐"
             echo "│ Component           │ RAM      │ CPU      │"
             echo "├─────────────────────┼──────────┼──────────┤"
+            if [ "$INCLUDE_ORACLE" = true ]; then
+                echo "│ Oracle XE           │ 3.0 GB   │ 2 cores  │"
+            fi
             echo "│ Solace              │ 3.0 GB   │ 2 cores  │"
             echo "│ PostgreSQL          │ 2.0 GB   │ 2 cores  │"
             echo "│ PgBouncer           │ 0.25 GB  │ 0.5 core │"
@@ -148,23 +183,42 @@ estimate_resources() {
                 echo "│ Solace Bridge       │ 0.5 GB   │ 0.5 core │"
             fi
             echo "├─────────────────────┼──────────┼──────────┤"
-            if [ "$STACK" = "pyflink" ]; then
-                echo -e "│ ${BOLD}TOTAL${NC}               │ ${YELLOW}~14.75 GB${NC}│ ${YELLOW}11.5 cores${NC}│"
+            if [ "$INCLUDE_ORACLE" = true ]; then
+                if [ "$STACK" = "pyflink" ]; then
+                    echo -e "│ ${BOLD}TOTAL${NC}               │ ${RED}~17.75 GB${NC}│ ${RED}13.5 cores${NC}│"
+                else
+                    echo -e "│ ${BOLD}TOTAL${NC}               │ ${RED}~17.75 GB${NC}│ ${RED}14 cores${NC} │"
+                fi
             else
-                echo -e "│ ${BOLD}TOTAL${NC}               │ ${YELLOW}~14.75 GB${NC}│ ${YELLOW}12 cores${NC} │"
+                if [ "$STACK" = "pyflink" ]; then
+                    echo -e "│ ${BOLD}TOTAL${NC}               │ ${YELLOW}~14.75 GB${NC}│ ${YELLOW}11.5 cores${NC}│"
+                else
+                    echo -e "│ ${BOLD}TOTAL${NC}               │ ${YELLOW}~14.75 GB${NC}│ ${YELLOW}12 cores${NC} │"
+                fi
             fi
             echo "└─────────────────────┴──────────┴──────────┘"
             echo ""
-            echo -e "${YELLOW}⚠ Tight fit for 16GB RAM (~1GB headroom)${NC}"
-            echo -e "${GREEN}✓ Storage: ~30GB estimated usage${NC}"
+            if [ "$INCLUDE_ORACLE" = true ]; then
+                echo -e "${RED}✗ With Oracle: Exceeds 16GB RAM - NOT recommended${NC}"
+                echo -e "${YELLOW}⚠ Storage: ~40GB estimated (Oracle images ~8GB)${NC}"
+            else
+                echo -e "${YELLOW}⚠ Tight fit for 16GB RAM (~1GB headroom)${NC}"
+                echo -e "${GREEN}✓ Storage: ~30GB estimated usage${NC}"
+            fi
             ;;
 
         production)
             echo -e "${CYAN}Profile: PRODUCTION${NC}"
+            if [ "$INCLUDE_ORACLE" = true ]; then
+                echo -e "${YELLOW}(with Oracle Docker)${NC}"
+            fi
             echo ""
             echo "┌─────────────────────┬──────────┬──────────┐"
             echo "│ Component           │ RAM      │ CPU      │"
             echo "├─────────────────────┼──────────┼──────────┤"
+            if [ "$INCLUDE_ORACLE" = true ]; then
+                echo "│ Oracle XE           │ 4.0 GB   │ 2 cores  │"
+            fi
             echo "│ Solace              │ 4.0 GB   │ 2 cores  │"
             echo "│ PostgreSQL          │ 4.0 GB   │ 2 cores  │"
             echo "│ PgBouncer           │ 0.25 GB  │ 0.5 core │"
@@ -180,11 +234,20 @@ estimate_resources() {
                 echo "│ Solace Bridge       │ 0.5 GB   │ 0.5 core │"
             fi
             echo "├─────────────────────┼──────────┼──────────┤"
-            echo -e "│ ${BOLD}TOTAL${NC}               │ ${RED}~22 GB${NC}  │ ${RED}13 cores${NC} │"
+            if [ "$INCLUDE_ORACLE" = true ]; then
+                echo -e "│ ${BOLD}TOTAL${NC}               │ ${RED}~26 GB${NC}  │ ${RED}15 cores${NC} │"
+            else
+                echo -e "│ ${BOLD}TOTAL${NC}               │ ${RED}~22 GB${NC}  │ ${RED}13 cores${NC} │"
+            fi
             echo "└─────────────────────┴──────────┴──────────┘"
             echo ""
-            echo -e "${RED}✗ Exceeds 16GB RAM - NOT recommended${NC}"
-            echo -e "${YELLOW}⚠ Storage: ~100GB estimated usage${NC}"
+            if [ "$INCLUDE_ORACLE" = true ]; then
+                echo -e "${RED}✗ With Oracle: Needs 32GB+ RAM${NC}"
+                echo -e "${YELLOW}⚠ Storage: ~110GB estimated (Oracle images ~8GB)${NC}"
+            else
+                echo -e "${RED}✗ Exceeds 16GB RAM - NOT recommended${NC}"
+                echo -e "${YELLOW}⚠ Storage: ~100GB estimated usage${NC}"
+            fi
             ;;
     esac
 
@@ -238,6 +301,16 @@ get_compose_file() {
     fi
 }
 
+get_oracle_compose_file() {
+    local profile=$1
+
+    if [ "$profile" = "minimal" ]; then
+        echo "${SCRIPT_DIR}/shared/oracle/docker-compose.oracle.minimal.yml"
+    else
+        echo "${SCRIPT_DIR}/shared/oracle/docker-compose.oracle.standard.yml"
+    fi
+}
+
 load_profile() {
     local profile_file="${SCRIPT_DIR}/profiles/${PROFILE}.env"
 
@@ -260,16 +333,28 @@ load_profile() {
 
 docker_compose() {
     local compose_file=$(get_compose_file "$STACK" "$PROFILE")
+    local compose_args="-f $compose_file"
 
     if [ ! -f "$compose_file" ]; then
         log_error "Compose file not found: $compose_file"
         exit 1
     fi
 
+    # Add Oracle compose if requested
+    if [ "$INCLUDE_ORACLE" = true ]; then
+        local oracle_compose=$(get_oracle_compose_file "$PROFILE")
+        if [ -f "$oracle_compose" ]; then
+            compose_args="$compose_args -f $oracle_compose"
+            log_info "Including Oracle Docker..."
+        else
+            log_warn "Oracle compose file not found: $oracle_compose"
+        fi
+    fi
+
     if docker compose version &> /dev/null; then
-        docker compose -f "$compose_file" --env-file "${SCRIPT_DIR}/profiles/${PROFILE}.env" "$@"
+        docker compose $compose_args --env-file "${SCRIPT_DIR}/profiles/${PROFILE}.env" "$@"
     else
-        docker-compose -f "$compose_file" --env-file "${SCRIPT_DIR}/profiles/${PROFILE}.env" "$@"
+        docker-compose $compose_args --env-file "${SCRIPT_DIR}/profiles/${PROFILE}.env" "$@"
     fi
 }
 
@@ -444,6 +529,15 @@ health_check() {
 
     local all_healthy=true
 
+    # Oracle (if included)
+    if [ "$INCLUDE_ORACLE" = true ]; then
+        if docker exec oracle-db healthcheck.sh &>/dev/null; then
+            echo -e "Oracle:     ${GREEN}✓ healthy${NC}"
+        else
+            echo -e "Oracle:     ${YELLOW}○ starting (may take 3-5 min)${NC}"
+        fi
+    fi
+
     # Solace
     if curl -s "http://localhost:8080/health-check/guaranteed-active" 2>/dev/null | grep -q "true"; then
         echo -e "Solace:     ${GREEN}✓ healthy${NC}"
@@ -468,7 +562,7 @@ health_check() {
     fi
 
     # Stack specific
-    if [ "$STACK" = "flink" ]; then
+    if [ "$STACK" = "pyflink" ]; then
         if curl -s "http://localhost:8081/overview" &>/dev/null; then
             echo -e "Flink:      ${GREEN}✓ healthy${NC}"
         else
@@ -498,10 +592,16 @@ show_endpoints() {
     echo -e "${CYAN} Service Endpoints${NC}"
     echo -e "${CYAN}═══════════════════════════════════════${NC}"
     echo ""
+    if [ "$INCLUDE_ORACLE" = true ]; then
+        echo -e "  Oracle DB:        ${GREEN}localhost:1521${NC}"
+        echo -e "                    SID: XE, PDB: XEPDB1"
+        echo -e "                    CDC user: c##cdc_user"
+        echo ""
+    fi
     echo -e "  Solace Admin:     ${GREEN}http://localhost:8080${NC}"
     echo -e "                    user: admin / admin"
     echo ""
-    if [ "$STACK" = "flink" ]; then
+    if [ "$STACK" = "pyflink" ]; then
         echo -e "  Flink Dashboard:  ${GREEN}http://localhost:8081${NC}"
     else
         echo -e "  Spark Master UI:  ${GREEN}http://localhost:8082${NC}"
@@ -514,9 +614,16 @@ show_endpoints() {
     echo -e "${CYAN}═══════════════════════════════════════${NC}"
     echo ""
     echo -e "Next steps:"
-    echo -e "  1. Setup Oracle CDC: ${YELLOW}cd oracle-setup && ./setup-oracle-cdc.sh${NC}"
-    echo -e "  2. Submit job:       ${YELLOW}./deploy.sh $STACK submit-job -p $PROFILE${NC}"
-    echo -e "  3. View logs:        ${YELLOW}./deploy.sh $STACK logs -f${NC}"
+    if [ "$INCLUDE_ORACLE" = true ]; then
+        echo -e "  1. Wait for Oracle init:  ${YELLOW}docker logs -f oracle-db${NC}"
+        echo -e "  2. Verify CDC setup:      ${YELLOW}docker exec oracle-db sqlplus sys/SysPassword123@//localhost:1521/XE as sysdba @/opt/oracle/scripts/verify-cdc-setup.sql${NC}"
+        echo -e "  3. Generate test events:  ${YELLOW}bash shared/oracle/scripts/generate-test-events.sh 10${NC}"
+        echo -e "  4. Submit job:            ${YELLOW}./deploy.sh $STACK submit-job -p $PROFILE --with-oracle${NC}"
+    else
+        echo -e "  1. Setup Oracle CDC: ${YELLOW}cd oracle-setup && ./setup-oracle-cdc.sh${NC}"
+        echo -e "  2. Submit job:       ${YELLOW}./deploy.sh $STACK submit-job -p $PROFILE${NC}"
+        echo -e "  3. View logs:        ${YELLOW}./deploy.sh $STACK logs -f${NC}"
+    fi
 }
 
 show_resources() {
@@ -547,6 +654,10 @@ parse_args() {
             -p|--profile)
                 PROFILE="$2"
                 shift 2
+                ;;
+            --with-oracle)
+                INCLUDE_ORACLE=true
+                shift
                 ;;
             -h|--help)
                 usage
