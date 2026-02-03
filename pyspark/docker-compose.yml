@@ -1,0 +1,317 @@
+version: '3.8'
+
+# ============================================================================
+# CDC Pipeline - PySpark Stack
+# Oracle -> Debezium -> Solace -> PySpark Structured Streaming -> PostgreSQL
+# ============================================================================
+
+services:
+  # ==========================================================================
+  # Inherit Shared Components
+  # ==========================================================================
+
+  solace:
+    extends:
+      file: ../shared/docker-compose.base.yml
+      service: solace
+
+  postgres:
+    extends:
+      file: ../shared/docker-compose.base.yml
+      service: postgres
+
+  pgbouncer:
+    extends:
+      file: ../shared/docker-compose.base.yml
+      service: pgbouncer
+
+  # ==========================================================================
+  # Debezium Engine
+  # ==========================================================================
+
+  debezium:
+    build:
+      context: ../shared/debezium
+      dockerfile: Dockerfile
+    container_name: debezium-engine
+    hostname: debezium-engine
+    environment:
+      # Oracle connection
+      ORACLE_HOSTNAME: ${ORACLE_HOST:-oracle-db}
+      ORACLE_PORT: ${ORACLE_PORT:-1521}
+      ORACLE_USER: ${ORACLE_CDC_USER:-c##cdc_user}
+      ORACLE_PASSWORD: ${ORACLE_CDC_PASSWORD}
+      ORACLE_DBNAME: ${ORACLE_SID:-ORCLCDB}
+      ORACLE_PDB: ${ORACLE_PDB:-ORCLPDB1}
+      ORACLE_TABLE_INCLUDE_LIST: ${ORACLE_TABLE_INCLUDE_LIST:-CDC_TEST.EVENTS}
+      # Solace connection
+      SOLACE_HOST: solace-broker
+      SOLACE_PORT: 55555
+      SOLACE_VPN: ${SOLACE_VPN:-default}
+      SOLACE_USERNAME: ${SOLACE_USERNAME:-admin}
+      SOLACE_PASSWORD: ${SOLACE_PASSWORD:-admin}
+      # Debezium settings
+      DEBEZIUM_SERVER_NAME: ${DEBEZIUM_SERVER_NAME:-oracle-cdc-server}
+      DEBEZIUM_SNAPSHOT_MODE: ${DEBEZIUM_SNAPSHOT_MODE:-initial}
+      DEBEZIUM_MAX_BATCH_SIZE: ${DEBEZIUM_MAX_BATCH_SIZE:-2048}
+      DEBEZIUM_MAX_QUEUE_SIZE: ${DEBEZIUM_MAX_QUEUE_SIZE:-8192}
+      # JVM settings
+      JAVA_OPTS: >-
+        -Xms512m
+        -Xmx1536m
+        -XX:+UseG1GC
+        -XX:MaxGCPauseMillis=200
+    volumes:
+      - debezium-offsets:/app/offsets
+      - debezium-logs:/app/logs
+    depends_on:
+      solace:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: ${MEMORY_LIMIT_DEBEZIUM:-2g}
+          cpus: '2'
+        reservations:
+          memory: 1g
+          cpus: '1'
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8083/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    restart: unless-stopped
+    networks:
+      - cdc-network
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "100m"
+        max-file: "3"
+
+  # ==========================================================================
+  # Spark Master
+  # ==========================================================================
+
+  spark-master:
+    build:
+      context: ./spark
+      dockerfile: Dockerfile
+    container_name: spark-master
+    hostname: spark-master
+    environment:
+      SPARK_MODE: master
+      SPARK_RPC_AUTHENTICATION_ENABLED: "no"
+      SPARK_RPC_ENCRYPTION_ENABLED: "no"
+      SPARK_LOCAL_STORAGE_ENCRYPTION_ENABLED: "no"
+      SPARK_SSL_ENABLED: "no"
+      SPARK_MASTER_WEBUI_PORT: 8080
+      # Connection env vars for jobs
+      SOLACE_HOST: solace-broker
+      SOLACE_PORT: "55555"
+      SOLACE_VPN: ${SOLACE_VPN:-default}
+      SOLACE_USERNAME: ${SOLACE_USERNAME:-admin}
+      SOLACE_PASSWORD: ${SOLACE_PASSWORD:-admin}
+      SOLACE_QUEUE: ${SOLACE_QUEUE_NAME:-cdc/oracle/events}
+      POSTGRES_HOST: pgbouncer
+      POSTGRES_PORT: "6432"
+      POSTGRES_DB: ${POSTGRES_DB:-cdc_target}
+      POSTGRES_USER: ${POSTGRES_USER:-cdc_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      # Spark config
+      SPARK_TRIGGER_INTERVAL: ${SPARK_TRIGGER_INTERVAL:-2 seconds}
+    ports:
+      - "8082:8080"  # Spark Master Web UI
+      - "7077:7077"  # Spark Master
+      - "4040:4040"  # Spark Application UI
+    volumes:
+      - spark-checkpoints:/opt/spark/checkpoints
+      - ./spark/jobs:/opt/spark/jobs:ro
+      - ./spark/conf:/opt/spark/conf/custom:ro
+    depends_on:
+      solace:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: ${MEMORY_LIMIT_SPARK_MASTER:-2g}
+          cpus: '1'
+        reservations:
+          memory: 1g
+          cpus: '0.5'
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    restart: unless-stopped
+    networks:
+      - cdc-network
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "100m"
+        max-file: "3"
+
+  # ==========================================================================
+  # Spark Worker 1
+  # ==========================================================================
+
+  spark-worker-1:
+    build:
+      context: ./spark
+      dockerfile: Dockerfile
+    container_name: spark-worker-1
+    hostname: spark-worker-1
+    environment:
+      SPARK_MODE: worker
+      SPARK_MASTER_URL: spark://spark-master:7077
+      SPARK_WORKER_MEMORY: ${SPARK_WORKER_MEMORY:-3g}
+      SPARK_WORKER_CORES: ${SPARK_WORKER_CORES:-2}
+      SPARK_RPC_AUTHENTICATION_ENABLED: "no"
+      SPARK_RPC_ENCRYPTION_ENABLED: "no"
+      SPARK_LOCAL_STORAGE_ENCRYPTION_ENABLED: "no"
+      SPARK_SSL_ENABLED: "no"
+      # Connection env vars
+      SOLACE_HOST: solace-broker
+      SOLACE_PORT: "55555"
+      SOLACE_VPN: ${SOLACE_VPN:-default}
+      SOLACE_USERNAME: ${SOLACE_USERNAME:-admin}
+      SOLACE_PASSWORD: ${SOLACE_PASSWORD:-admin}
+      SOLACE_QUEUE: ${SOLACE_QUEUE_NAME:-cdc/oracle/events}
+      POSTGRES_HOST: pgbouncer
+      POSTGRES_PORT: "6432"
+      POSTGRES_DB: ${POSTGRES_DB:-cdc_target}
+      POSTGRES_USER: ${POSTGRES_USER:-cdc_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - spark-checkpoints:/opt/spark/checkpoints
+      - ./spark/jobs:/opt/spark/jobs:ro
+    depends_on:
+      - spark-master
+    deploy:
+      resources:
+        limits:
+          memory: ${MEMORY_LIMIT_SPARK_WORKER:-4g}
+          cpus: '2'
+        reservations:
+          memory: 2g
+          cpus: '1'
+    restart: unless-stopped
+    networks:
+      - cdc-network
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "100m"
+        max-file: "3"
+
+  # ==========================================================================
+  # Spark Worker 2
+  # ==========================================================================
+
+  spark-worker-2:
+    build:
+      context: ./spark
+      dockerfile: Dockerfile
+    container_name: spark-worker-2
+    hostname: spark-worker-2
+    environment:
+      SPARK_MODE: worker
+      SPARK_MASTER_URL: spark://spark-master:7077
+      SPARK_WORKER_MEMORY: ${SPARK_WORKER_MEMORY:-3g}
+      SPARK_WORKER_CORES: ${SPARK_WORKER_CORES:-2}
+      SPARK_RPC_AUTHENTICATION_ENABLED: "no"
+      SPARK_RPC_ENCRYPTION_ENABLED: "no"
+      SPARK_LOCAL_STORAGE_ENCRYPTION_ENABLED: "no"
+      SPARK_SSL_ENABLED: "no"
+      # Connection env vars
+      SOLACE_HOST: solace-broker
+      SOLACE_PORT: "55555"
+      SOLACE_VPN: ${SOLACE_VPN:-default}
+      SOLACE_USERNAME: ${SOLACE_USERNAME:-admin}
+      SOLACE_PASSWORD: ${SOLACE_PASSWORD:-admin}
+      SOLACE_QUEUE: ${SOLACE_QUEUE_NAME:-cdc/oracle/events}
+      POSTGRES_HOST: pgbouncer
+      POSTGRES_PORT: "6432"
+      POSTGRES_DB: ${POSTGRES_DB:-cdc_target}
+      POSTGRES_USER: ${POSTGRES_USER:-cdc_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - spark-checkpoints:/opt/spark/checkpoints
+      - ./spark/jobs:/opt/spark/jobs:ro
+    depends_on:
+      - spark-master
+    deploy:
+      resources:
+        limits:
+          memory: ${MEMORY_LIMIT_SPARK_WORKER:-4g}
+          cpus: '2'
+        reservations:
+          memory: 2g
+          cpus: '1'
+    restart: unless-stopped
+    networks:
+      - cdc-network
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "100m"
+        max-file: "3"
+
+  # ==========================================================================
+  # Solace Bridge (for Spark consumption)
+  # ==========================================================================
+
+  solace-bridge:
+    build:
+      context: ./spark
+      dockerfile: Dockerfile.bridge
+    container_name: solace-bridge
+    hostname: solace-bridge
+    environment:
+      SOLACE_HOST: solace-broker
+      SOLACE_PORT: "55555"
+      SOLACE_VPN: ${SOLACE_VPN:-default}
+      SOLACE_USERNAME: ${SOLACE_USERNAME:-admin}
+      SOLACE_PASSWORD: ${SOLACE_PASSWORD:-admin}
+      SOLACE_QUEUE: ${SOLACE_QUEUE_NAME:-cdc/oracle/events}
+      BRIDGE_PORT: "9999"
+      BRIDGE_MODE: file  # 'file' or 'socket'
+      OUTPUT_DIR: /data/cdc/events
+    volumes:
+      - cdc-events:/data/cdc/events
+    depends_on:
+      solace:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+          cpus: '0.5'
+    restart: unless-stopped
+    networks:
+      - cdc-network
+
+volumes:
+  solace-data:
+    name: cdc-pyspark-solace-data
+  postgres-data:
+    name: cdc-pyspark-postgres-data
+  debezium-offsets:
+    name: cdc-pyspark-debezium-offsets
+  debezium-logs:
+    name: cdc-pyspark-debezium-logs
+  spark-checkpoints:
+    name: cdc-pyspark-checkpoints
+  cdc-events:
+    name: cdc-pyspark-events
+
+networks:
+  cdc-network:
+    name: cdc-pyspark-network
+    driver: bridge

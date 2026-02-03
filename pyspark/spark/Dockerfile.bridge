@@ -1,0 +1,33 @@
+# ============================================================================
+# Solace Bridge for PySpark
+# Consumes from Solace and writes to files for Spark Structured Streaming
+# ============================================================================
+
+FROM python:3.11-slim
+
+LABEL maintainer="CDC Pipeline"
+LABEL description="Solace to File Bridge for PySpark"
+
+WORKDIR /app
+
+# Install dependencies
+RUN pip install --no-cache-dir \
+    solace-pubsubplus \
+    watchdog \
+    python-json-logger
+
+# Copy bridge script
+COPY jobs/solace_file_bridge.py /app/
+
+# Create data directory
+RUN mkdir -p /data/cdc/events
+
+# Non-root user
+RUN useradd -m -u 1000 bridge && \
+    chown -R bridge:bridge /app /data/cdc
+
+USER bridge
+
+ENV PYTHONUNBUFFERED=1
+
+CMD ["python", "/app/solace_file_bridge.py"]
