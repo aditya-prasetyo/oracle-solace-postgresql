@@ -292,5 +292,5 @@ Apache 2.0
 
 ## Support
 
-- Issues: [GitHub Issues](https://github.com/your-repo/issues)
+- Issues: [GitHub Issues](https://github.com/aditya-prasetyo/oracle-solace-postgresql/issues)
 - Documentation: Lihat `blueprint-cdc-pyflink.md` dan `blueprint-cdc-pyspark.md`
