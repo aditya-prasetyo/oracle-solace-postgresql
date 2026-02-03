@@ -109,7 +109,7 @@ estimate_resources() {
             echo "│ Solace              │ 2.0 GB   │ 1 core   │"
             echo "│ PostgreSQL          │ 1.0 GB   │ 1 core   │"
             echo "│ Debezium            │ 1.0 GB   │ 1 core   │"
-            if [ "$STACK" = "flink" ]; then
+            if [ "$STACK" = "pyflink" ]; then
                 echo "│ Flink JobManager    │ 1.0 GB   │ 1 core   │"
                 echo "│ Flink TaskManager   │ 2.0 GB   │ 2 cores  │"
             else
@@ -118,10 +118,10 @@ estimate_resources() {
                 echo "│ Solace Bridge       │ 0.25 GB  │ 0.25 core│"
             fi
             echo "├─────────────────────┼──────────┼──────────┤"
-            if [ "$STACK" = "flink" ]; then
-                echo "│ ${BOLD}TOTAL${NC}               │ ${GREEN}~7 GB${NC}   │ ${GREEN}6 cores${NC} │"
+            if [ "$STACK" = "pyflink" ]; then
+                echo -e "│ ${BOLD}TOTAL${NC}               │ ${GREEN}~7 GB${NC}   │ ${GREEN}6 cores${NC}  │"
             else
-                echo "│ ${BOLD}TOTAL${NC}               │ ${GREEN}~7.25 GB${NC}│ ${GREEN}6.25 cores${NC}│"
+                echo -e "│ ${BOLD}TOTAL${NC}               │ ${GREEN}~7.25 GB${NC}│ ${GREEN}6.25 cores${NC}│"
             fi
             echo "└─────────────────────┴──────────┴──────────┘"
             echo ""
@@ -139,7 +139,7 @@ estimate_resources() {
             echo "│ PostgreSQL          │ 2.0 GB   │ 2 cores  │"
             echo "│ PgBouncer           │ 0.25 GB  │ 0.5 core │"
             echo "│ Debezium            │ 2.0 GB   │ 2 cores  │"
-            if [ "$STACK" = "flink" ]; then
+            if [ "$STACK" = "pyflink" ]; then
                 echo "│ Flink JobManager    │ 1.5 GB   │ 1 core   │"
                 echo "│ Flink TaskManager x2│ 6.0 GB   │ 4 cores  │"
             else
@@ -148,10 +148,10 @@ estimate_resources() {
                 echo "│ Solace Bridge       │ 0.5 GB   │ 0.5 core │"
             fi
             echo "├─────────────────────┼──────────┼──────────┤"
-            if [ "$STACK" = "flink" ]; then
-                echo "│ ${BOLD}TOTAL${NC}               │ ${YELLOW}~14.75 GB${NC}│ ${YELLOW}11.5 cores${NC}│"
+            if [ "$STACK" = "pyflink" ]; then
+                echo -e "│ ${BOLD}TOTAL${NC}               │ ${YELLOW}~14.75 GB${NC}│ ${YELLOW}11.5 cores${NC}│"
             else
-                echo "│ ${BOLD}TOTAL${NC}               │ ${YELLOW}~14.75 GB${NC}│ ${YELLOW}12 cores${NC}│"
+                echo -e "│ ${BOLD}TOTAL${NC}               │ ${YELLOW}~14.75 GB${NC}│ ${YELLOW}12 cores${NC} │"
             fi
             echo "└─────────────────────┴──────────┴──────────┘"
             echo ""
@@ -171,7 +171,7 @@ estimate_resources() {
             echo "│ Debezium            │ 2.0 GB   │ 2 cores  │"
             echo "│ Prometheus          │ 1.0 GB   │ 1 core   │"
             echo "│ Grafana             │ 0.5 GB   │ 0.5 core │"
-            if [ "$STACK" = "flink" ]; then
+            if [ "$STACK" = "pyflink" ]; then
                 echo "│ Flink JobManager    │ 2.0 GB   │ 1 core   │"
                 echo "│ Flink TaskManager x2│ 8.0 GB   │ 4 cores  │"
             else
@@ -180,7 +180,7 @@ estimate_resources() {
                 echo "│ Solace Bridge       │ 0.5 GB   │ 0.5 core │"
             fi
             echo "├─────────────────────┼──────────┼──────────┤"
-            echo "│ ${BOLD}TOTAL${NC}               │ ${RED}~22 GB${NC}  │ ${RED}13 cores${NC}│"
+            echo -e "│ ${BOLD}TOTAL${NC}               │ ${RED}~22 GB${NC}  │ ${RED}13 cores${NC} │"
             echo "└─────────────────────┴──────────┴──────────┘"
             echo ""
             echo -e "${RED}✗ Exceeds 16GB RAM - NOT recommended${NC}"
@@ -189,10 +189,38 @@ estimate_resources() {
     esac
 
     echo ""
-    echo "Your system: 16GB RAM, 100GB Storage"
+    # Get actual system resources
+    local total_ram_gb=$(free -g | awk '/^Mem:/{print $2}')
+    local avail_ram_gb=$(free -g | awk '/^Mem:/{print $7}')
+    local total_disk_gb=$(df -BG "${SCRIPT_DIR}" 2>/dev/null | awk 'NR==2 {gsub("G",""); print $2}')
+    local avail_disk_gb=$(df -BG "${SCRIPT_DIR}" 2>/dev/null | awk 'NR==2 {gsub("G",""); print $4}')
+
+    echo -e "${CYAN}Your System:${NC}"
+    echo "  RAM:     ${total_ram_gb}GB total, ${avail_ram_gb}GB available"
+    echo "  Storage: ${total_disk_gb}GB total, ${avail_disk_gb}GB available"
     echo ""
+
+    # Recommendations based on actual RAM
     if [ "$PROFILE" = "production" ]; then
-        echo -e "${RED}Recommendation: Use 'minimal' or 'standard' profile${NC}"
+        if [ "$total_ram_gb" -lt 24 ]; then
+            echo -e "${RED}⚠ Warning: 'production' profile needs 24GB+ RAM. You have ${total_ram_gb}GB${NC}"
+            echo -e "${YELLOW}  Recommendation: Use 'minimal' or 'standard' profile${NC}"
+        else
+            echo -e "${GREEN}✓ Profile 'production' is suitable for your ${total_ram_gb}GB RAM${NC}"
+        fi
+    elif [ "$PROFILE" = "standard" ]; then
+        if [ "$total_ram_gb" -lt 16 ]; then
+            echo -e "${YELLOW}⚠ Warning: 'standard' profile needs 16GB+ RAM. You have ${total_ram_gb}GB${NC}"
+            echo -e "${YELLOW}  Recommendation: Use 'minimal' profile${NC}"
+        else
+            echo -e "${GREEN}✓ Profile 'standard' is suitable for your ${total_ram_gb}GB RAM${NC}"
+        fi
+    elif [ "$PROFILE" = "minimal" ]; then
+        if [ "$total_ram_gb" -lt 8 ]; then
+            echo -e "${YELLOW}⚠ Warning: 'minimal' profile needs 8GB+ RAM. You have ${total_ram_gb}GB${NC}"
+        else
+            echo -e "${GREEN}✓ Profile 'minimal' is suitable for your ${total_ram_gb}GB RAM${NC}"
+        fi
     fi
 }
 
@@ -523,19 +551,21 @@ parse_args() {
             -h|--help)
                 usage
                 ;;
+            -f|--follow)
+                EXTRA_ARGS="$EXTRA_ARGS -f"
+                shift
+                ;;
             up|down|restart|status|logs|build|clean|submit-job|health|resources|estimate)
                 ACTION="$1"
                 shift
-                break
                 ;;
             *)
+                # Collect remaining args
+                EXTRA_ARGS="$EXTRA_ARGS $1"
                 shift
                 ;;
         esac
     done
-
-    # Remaining args
-    EXTRA_ARGS="$@"
 }
 
 # ============================================================================
