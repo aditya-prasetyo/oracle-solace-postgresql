@@ -1,0 +1,59 @@
+# ============================================================================
+# Oracle Database Docker Compose - MINIMAL Profile
+# Use with: docker compose -f docker-compose.minimal.yml -f ../shared/oracle/docker-compose.oracle.minimal.yml up
+# ============================================================================
+
+version: '3.8'
+
+services:
+  oracle-db:
+    image: gvenzl/oracle-xe:21-slim
+    container_name: oracle-db
+    hostname: oracle-db
+    environment:
+      ORACLE_PASSWORD: ${ORACLE_SYS_PASSWORD:-SysPassword123}
+      ORACLE_DATABASE: ${ORACLE_PDB:-XEPDB1}
+      APP_USER: ${ORACLE_APP_USER:-cdc_test}
+      APP_USER_PASSWORD: ${ORACLE_APP_PASSWORD:-cdc_test_password}
+    ports:
+      - "${ORACLE_EXTERNAL_PORT:-1521}:1521"
+    volumes:
+      - oracle-data:/opt/oracle/oradata
+      - ../shared/oracle/init:/container-entrypoint-initdb.d:ro
+      - ../shared/oracle/scripts:/opt/oracle/scripts:ro
+    healthcheck:
+      test: ["CMD", "healthcheck.sh"]
+      interval: 30s
+      timeout: 10s
+      retries: 10
+      start_period: 300s
+    deploy:
+      resources:
+        limits:
+          memory: ${MEMORY_LIMIT_ORACLE:-2g}
+          cpus: '1'
+        reservations:
+          memory: 1536m
+    restart: unless-stopped
+    networks:
+      - cdc-network
+
+  # Update debezium to depend on Oracle
+  debezium:
+    depends_on:
+      oracle-db:
+        condition: service_healthy
+      solace:
+        condition: service_healthy
+    environment:
+      ORACLE_HOSTNAME: oracle-db
+      ORACLE_PORT: 1521
+
+volumes:
+  oracle-data:
+    name: cdc-minimal-oracle
+
+networks:
+  cdc-network:
+    external: true
+    name: cdc-minimal-network
